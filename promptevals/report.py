@@ -1,0 +1,275 @@
+"""Markdown, JSON and HTML reports."""
+import html
+import json
+import os
+import re
+from datetime import datetime, timezone
+
+MOCK_BANNER = ("MOCK RUN \u2014 outputs from a deterministic fake model, not Claude; "
+               "costs/latency simulated")
+
+
+def slugify(name):
+    s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return s or "suite"
+
+
+def pct(x):
+    return "n/a" if x is None else "%.0f%%" % (x * 100)
+
+
+def rate_ci(agg_like):
+    ci = agg_like.get("ci95")
+    base = pct(agg_like["pass_rate"])
+    if ci:
+        return "%s (%s\u2013%s)" % (base, pct(ci[0]), pct(ci[1]))
+    return base
+
+
+def money(c):
+    return "unknown price" if c is None else "$%.4f" % c
+
+
+def ms(x):
+    return "n/a" if x is None else "%.0f" % x
+
+
+def _verdict_text(cmp_):
+    return ("(mock) " if cmp_.get("mock") else "") + _verdict_core(cmp_)
+
+
+def _verdict_core(cmp_):
+    v = cmp_["verdict"]
+    if v in ("tie", "inconclusive"):
+        lead = " (leading: %s)" % cmp_["leader"] if cmp_["leader"] and v == "inconclusive" else ""
+        return "%s%s \u2014 %s" % (v, lead, cmp_["reason"])
+    return "winner: %s \u2014 %s" % (v, cmp_["reason"])
+
+
+def _fence(text):
+    longest = max([len(m) for m in re.findall(r"`+", text)] + [2])
+    f = "`" * (longest + 1)
+    return "%s\n%s\n%s" % (f, text, f)
+
+
+def md_text(text):
+    """Make model-controlled text safe for inline Markdown: one line, no HTML, no table breaks."""
+    t = str(text).replace("\r\n", "\n").replace("\n", " \u21b5 ")
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("|", "\\|")
+
+
+def _cell(text):
+    return str(text).replace("|", "\\|").replace("\n", " ")
+
+
+def _summary_rows(results):
+    rows = []
+    for p in results["meta"]["prompts"]:
+        a = results["aggregates"][p]
+        rows.append([
+            p, str(a["n"]), "%d/%d" % (a["passed"], a["n"]), rate_ci(a),
+            "n/a" if a["judge_mean"] is None else "%.2f" % a["judge_mean"],
+            ms(a["latency_ms"]["p50"]), ms(a["latency_ms"]["p95"]), ms(a["latency_ms"]["mean"]),
+            "%d / %d" % (a["tokens"]["input"], a["tokens"]["output"]),
+            "%d / %d" % (a["tokens"]["judge_input"], a["tokens"]["judge_output"]),
+            money(a["cost_total"]), money(a["cost_per_sample"]), str(a["errors"]),
+            str(a["truncated"]), str(a["fallbacks"]),
+        ])
+    head = ["Prompt", "Samples", "Passed", "Pass rate (95% CI)", "Judge mean", "p50 ms", "p95 ms",
+            "mean ms", "Tokens in/out", "Judge tokens in/out", "Cost total", "Cost/sample", "Errors",
+            "Truncated", "Fallback"]
+    return head, rows
+
+
+def _check_rows(results):
+    prompts = results["meta"]["prompts"]
+    labels = []
+    for p in prompts:
+        for lab in results["aggregates"][p]["per_check"]:
+            if lab not in labels:
+                labels.append(lab)
+    rows = []
+    for lab in labels:
+        row = [lab]
+        vals = []
+        for p in prompts:
+            d = results["aggregates"][p]["per_check"].get(lab)
+            row.append("n/a" if not d else "%s (%d/%d)" % (pct(d["rate"]), d["passed"], d["n"]))
+            vals.append(d["rate"] if d else None)
+        if len(prompts) == 2:
+            row.append("n/a" if None in vals else "%+.0f pts" % ((vals[1] - vals[0]) * 100))
+        rows.append(row)
+    head = ["Check"] + prompts + (["Delta (B - A)"] if len(prompts) == 2 else [])
+    return head, rows
+
+
+def _case_rows(results):
+    prompts = results["meta"]["prompts"]
+    rows = []
+    for cid in results["meta"]["cases"]:
+        row = [cid]
+        for p in prompts:
+            d = results["aggregates"][p]["per_case"].get(cid)
+            row.append("n/a" if not d else "%s (%d/%d)" % (pct(d["rate"]), d["passed"], d["n"]))
+        rows.append(row)
+    return ["Case"] + prompts, rows
+
+
+def _header_lines(results):
+    m = results["meta"]
+    lines = [
+        ("Mode", "MOCK" if m["mock"] else "REAL (Claude API)"),
+        ("Model", m["model"]),
+        ("Judge model", m["judge_model"]),
+        ("Effort", m["effort"]),
+        ("Samples per case", str(m["samples"])),
+        ("Judge effort / max tokens", "%s / %s" % (m["judge_effort"], m["judge_max_tokens"])),
+        ("Generated (UTC)", results["generated_at"]),
+        ("Cost basis", m["cost_label"]),
+        ("Price source", m["price_source"]),
+    ]
+    if m.get("price_override"):
+        lines.append(("Price override (per 1M tokens)",
+                      "input=%s output=%s" % (m["price_override"]["input"], m["price_override"]["output"])))
+    return lines
+
+
+def _sample_check_text(ch):
+    return "%s %s \u2014 %s" % ("PASS" if ch["passed"] else "FAIL", ch["label"], ch["detail"])
+
+
+def to_markdown(results):
+    m = results["meta"]
+    out = ["# Prompt eval report: %s" % m["suite"], ""]
+    if m["mock"]:
+        out += ["> **%s**" % MOCK_BANNER, ""]
+    if m["description"]:
+        out += [m["description"], ""]
+    out += ["- **%s:** %s" % kv for kv in _header_lines(results)]
+    if m.get("judge_note"):
+        out += ["", "> Note: " + m["judge_note"]]
+    out += ["", "All costs are estimates.", "", "## Summary", ""]
+    head, rows = _summary_rows(results)
+    out += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    out += ["| " + " | ".join(_cell(c) for c in r) + " |" for r in rows]
+    cmp_ = results["comparison"]
+    if cmp_:
+        out += ["", "**Comparison %s vs %s:** pass-rate delta %+.0f pts; %s." % (
+            cmp_["a"], cmp_["b"], cmp_["delta_pass_rate"] * 100, _verdict_text(cmp_)),
+            "", "_%s_" % cmp_["note"]]
+    out += ["", "## Per-check pass rates", ""]
+    head, rows = _check_rows(results)
+    out += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    out += ["| " + " | ".join(_cell(c) for c in r) + " |" for r in rows]
+    out += ["", "## Per-case pass rates", ""]
+    head, rows = _case_rows(results)
+    out += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    out += ["| " + " | ".join(_cell(c) for c in r) + " |" for r in rows]
+    out += ["", "## Judge prompt template (verbatim)", "", _fence(results["judge_template"]), "",
+            "## Sample details", ""]
+    for s in results["samples"]:
+        out.append("### %s / %s / sample %d \u2014 %s" % (
+            s["prompt"], s["case_id"], s["sample"] + 1, "PASS" if s["passed"] else "FAIL"))
+        if s.get("error"):
+            out += ["", "ERROR: " + md_text(s["error"]), ""]
+            continue
+        out += ["", "Output: " + md_text(s["output"]), ""]
+        if s.get("fallback_used"):
+            out += ["Marker: FALLBACK (served by %s)" % md_text(s.get("served_model", "")), ""]
+        if s.get("note"):
+            out += ["Note: %s" % md_text(s["note"]), ""]
+        for ch in s["checks"]:
+            out.append("- " + md_text(_sample_check_text(ch)))
+        out.append("")
+    return "\n".join(out) + "\n"
+
+
+def _h(x):
+    return html.escape(str(x), quote=True)
+
+
+def _table(head, rows):
+    t = ["<table><thead><tr>%s</tr></thead><tbody>" % "".join("<th>%s</th>" % _h(c) for c in head)]
+    for r in rows:
+        t.append("<tr>%s</tr>" % "".join("<td>%s</td>" % _h(c) for c in r))
+    t.append("</tbody></table>")
+    return "\n".join(t)
+
+
+_CSS = """
+body{font-family:system-ui,sans-serif;max-width:1100px;margin:2em auto;padding:0 1em;color:#1a1a1a;line-height:1.45}
+table{border-collapse:collapse;margin:1em 0;font-size:.9em}th,td{border:1px solid #ccc;padding:4px 8px;text-align:left}
+th{background:#f0f0f0}.banner{background:#fff3cd;border:2px solid #b58900;padding:.6em 1em;font-weight:bold}
+.pass{color:#0a6b2a;font-weight:bold}.fail{color:#b00020;font-weight:bold}
+pre{background:#f7f7f7;border:1px solid #ddd;padding:.6em;white-space:pre-wrap;word-break:break-word}
+.sample{border-top:1px solid #ddd;margin-top:1em;padding-top:.5em}.note{color:#555;font-style:italic}
+"""
+
+
+def to_html(results):
+    m = results["meta"]
+    p = ["<!DOCTYPE html>", '<html lang="en"><head><meta charset="utf-8">',
+         "<title>Prompt eval report: %s</title>" % _h(m["suite"]), "<style>%s</style></head><body>" % _CSS,
+         "<h1>Prompt eval report: %s</h1>" % _h(m["suite"])]
+    if m["mock"]:
+        p.append('<div class="banner">%s</div>' % _h(MOCK_BANNER))
+    if m["description"]:
+        p.append("<p>%s</p>" % _h(m["description"]))
+    p.append("<ul>%s</ul>" % "".join("<li><b>%s:</b> %s</li>" % (_h(k), _h(v)) for k, v in _header_lines(results)))
+    if m.get("judge_note"):
+        p.append("<p><b>Note:</b> %s</p>" % _h(m["judge_note"]))
+    p.append("<p>All costs are estimates.</p><h2>Summary</h2>")
+    p.append(_table(*_summary_rows(results)))
+    cmp_ = results["comparison"]
+    if cmp_:
+        p.append("<p><b>Comparison %s vs %s:</b> pass-rate delta %+.0f pts; %s.</p><p class=\"note\">%s</p>" % (
+            _h(cmp_["a"]), _h(cmp_["b"]), cmp_["delta_pass_rate"] * 100, _h(_verdict_text(cmp_)), _h(cmp_["note"])))
+    p.append("<h2>Per-check pass rates</h2>" + _table(*_check_rows(results)))
+    p.append("<h2>Per-case pass rates</h2>" + _table(*_case_rows(results)))
+    p.append("<h2>Judge prompt template (verbatim)</h2><pre>%s</pre>" % _h(results["judge_template"]))
+    p.append("<h2>Sample details</h2>")
+    for s in results["samples"]:
+        label = '<span class="%s">%s</span>' % ("pass" if s["passed"] else "fail", "PASS" if s["passed"] else "FAIL")
+        p.append('<div class="sample"><h3>%s / %s / sample %d \u2014 %s</h3>' % (
+            _h(s["prompt"]), _h(s["case_id"]), s["sample"] + 1, label))
+        if s.get("error"):
+            p.append('<p><span class="fail">ERROR</span>: %s</p></div>' % _h(s["error"]))
+            continue
+        p.append("<pre>%s</pre>" % _h(s["output"]))
+        if s.get("fallback_used"):
+            p.append("<p><b>FALLBACK</b> (served by %s)</p>" % _h(s.get("served_model", "")))
+        if s.get("note"):
+            p.append('<p class="note">Note: %s</p>' % _h(s["note"]))
+        p.append("<ul>")
+        for ch in s["checks"]:
+            cls = "pass" if ch["passed"] else "fail"
+            p.append('<li><span class="%s">%s</span> %s \u2014 %s</li>' % (
+                cls, "PASS" if ch["passed"] else "FAIL", _h(ch["label"]), _h(ch["detail"])))
+        p.append("</ul></div>")
+    p.append("</body></html>")
+    return "\n".join(p) + "\n"
+
+
+def to_json(results):
+    return json.dumps(results, indent=2, ensure_ascii=False) + "\n"
+
+
+def write_reports(results, out_dir, formats=("md", "json", "html")):
+    """Write reports; returns {format: path}. Names: <suite-slug>-<UTC timestamp>.<ext>."""
+    now = datetime.now(timezone.utc)
+    results["generated_at"] = now.strftime("%Y-%m-%d %H:%M:%S UTC")
+    stamp = now.strftime("%Y%m%dT%H%M%SZ")
+    os.makedirs(out_dir, exist_ok=True)
+    base = "%s-%s" % (slugify(results["meta"]["suite"]), stamp)
+    renderers = {"md": to_markdown, "json": to_json, "html": to_html}
+    paths = {}
+    n = 1
+    while any(os.path.exists(os.path.join(out_dir, "%s.%s" % (base, f))) for f in formats):
+        n += 1
+        base = "%s-%s-%d" % (slugify(results["meta"]["suite"]), stamp, n)
+    for fmt in formats:
+        path = os.path.join(out_dir, "%s.%s" % (base, fmt))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(renderers[fmt](results))
+        paths[fmt] = path
+    return paths

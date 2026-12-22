@@ -1,0 +1,107 @@
+{
+  "name": "Google Ads headlines - Brightpaw",
+  "description": "Brightpaw Pet Supplies (brightpaw.example.com) Google Ads headlines. Prompt A is vague; prompt B states length, keyword, tone and format constraints.",
+  "model": "claude-opus-5-5",
+  "effort": "low",
+  "max_tokens": 4000,
+  "samples": 3,
+  "system": "You are a copywriter for Brightpaw Pet Supplies, a friendly online pet shop.",
+  "prompts": {
+    "A": "Write a Google Ads headline for {product} by {brand}.",
+    "B": "Brand: {brand} ({domain})\nProduct: {product}\nKeyword: '{keyword}'\n\nWrite ONE Google Ads headline, max 30 characters, that includes '{keyword}'. Tone: warm and playful, no hype. Do not use the words best, amazing, free or guarantee, and no exclamation marks. Return only the headline, nothing else."
+  },
+  "cases": [
+    {
+      "id": "dog-bed",
+      "vars": {
+        "product": "orthopedic dog bed",
+        "brand": "Brightpaw Pet Supplies",
+        "domain": "brightpaw.example.com",
+        "keyword": "orthopedic dog bed"
+      }
+    },
+    {
+      "id": "cat-tree",
+      "vars": {
+        "product": "cat tree tower",
+        "brand": "Brightpaw Pet Supplies",
+        "domain": "brightpaw.example.com",
+        "keyword": "cat tree"
+      }
+    },
+    {
+      "id": "puppy-food",
+      "vars": {
+        "product": "grain-free puppy food",
+        "brand": "Brightpaw Pet Supplies",
+        "domain": "brightpaw.example.com",
+        "keyword": "puppy food"
+      }
+    },
+    {
+      "id": "chew-toys",
+      "vars": {
+        "product": "durable dog chew toys",
+        "brand": "Brightpaw Pet Supplies",
+        "domain": "brightpaw.example.com",
+        "keyword": "dog chew toys"
+      }
+    },
+    {
+      "id": "leash",
+      "vars": {
+        "product": "reflective dog leash",
+        "brand": "Brightpaw Pet Supplies",
+        "domain": "brightpaw.example.com",
+        "keyword": "dog leash"
+      },
+      "checks": [
+        {
+          "type": "max_words",
+          "value": 6
+        }
+      ]
+    }
+  ],
+  "checks": [
+    {
+      "type": "max_chars",
+      "value": 30
+    },
+    {
+      "type": "min_chars",
+      "value": 10
+    },
+    {
+      "type": "must_contain",
+      "value": "{keyword}",
+      "case_sensitive": false
+    },
+    {
+      "type": "must_not_contain",
+      "value": [
+        "!"
+      ]
+    },
+    {
+      "type": "banned_words",
+      "value": [
+        "best",
+        "amazing",
+        "free",
+        "guarantee",
+        "#1"
+      ]
+    },
+    {
+      "type": "regex",
+      "pattern": "^[^\\n]+$",
+      "should_match": true
+    },
+    {
+      "type": "llm_judge",
+      "rubric": "Does the headline sound like the brand voice: warm, playful, no hype?",
+      "pass_threshold": 4
+    }
+  ]
+}

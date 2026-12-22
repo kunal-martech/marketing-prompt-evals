@@ -1,0 +1,97 @@
+{
+  "name": "Meta descriptions - Lumen Desk Co.",
+  "description": "Page meta descriptions for Lumen Desk Co. (lumendesk.example.com). Prompt A is vague; prompt B adds length window, keyword, call to action and a no-hype rule.",
+  "model": "claude-opus-5-5",
+  "effort": "low",
+  "max_tokens": 4000,
+  "samples": 3,
+  "prompts": {
+    "A": "Write a meta description for the {page} page of our website.\nBrand: {brand}",
+    "B": "Brand: {brand} ({domain})\nPage: {page}\nKeyword: '{keyword}'\n\nWrite ONE meta description for this page. Max 155 characters and at least 110 characters. Use the keyword '{keyword}' once, in plain friendly language, and finish with a short call to action. No hype: do not use the words best, amazing, #1 or guarantee. Return only the description."
+  },
+  "cases": [
+    {
+      "id": "standing-desks",
+      "vars": {
+        "page": "Standing Desks",
+        "brand": "Lumen Desk Co.",
+        "domain": "lumendesk.example.com",
+        "keyword": "adjustable standing desk"
+      }
+    },
+    {
+      "id": "desk-lamps",
+      "vars": {
+        "page": "LED Desk Lamps",
+        "brand": "Lumen Desk Co.",
+        "domain": "lumendesk.example.com",
+        "keyword": "led desk lamp"
+      }
+    },
+    {
+      "id": "monitor-arms",
+      "vars": {
+        "page": "Monitor Arms",
+        "brand": "Lumen Desk Co.",
+        "domain": "lumendesk.example.com",
+        "keyword": "monitor arm"
+      }
+    },
+    {
+      "id": "cable-trays",
+      "vars": {
+        "page": "Cable Management",
+        "brand": "Lumen Desk Co.",
+        "domain": "lumendesk.example.com",
+        "keyword": "cable management tray"
+      }
+    },
+    {
+      "id": "office-chairs",
+      "vars": {
+        "page": "Ergonomic Chairs",
+        "brand": "Lumen Desk Co.",
+        "domain": "lumendesk.example.com",
+        "keyword": "ergonomic office chair"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "type": "max_chars",
+      "value": 155
+    },
+    {
+      "type": "min_chars",
+      "value": 110
+    },
+    {
+      "type": "must_contain",
+      "value": "{keyword}",
+      "case_sensitive": false
+    },
+    {
+      "type": "banned_words",
+      "value": [
+        "best",
+        "amazing",
+        "#1",
+        "guarantee"
+      ]
+    },
+    {
+      "type": "regex",
+      "pattern": "^[^\\n]+$",
+      "should_match": true
+    },
+    {
+      "type": "reading_level",
+      "max_grade": 10
+    },
+    {
+      "type": "llm_judge",
+      "rubric": "Is this meta description clear, specific to the page, free of hype, and does it end with a natural call to action?",
+      "pass_threshold": 4
+    }
+  ]
+}

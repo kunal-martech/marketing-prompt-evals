@@ -1,0 +1,105 @@
+{
+  "name": "Email subject lines - Northtrail Outdoor",
+  "description": "Promotional email subject lines for Northtrail Outdoor (northtrail.example.com). Prompt A is vague; prompt B limits length, caps, emoji and spam words.",
+  "model": "claude-opus-5-5",
+  "effort": "low",
+  "max_tokens": 4000,
+  "samples": 3,
+  "prompts": {
+    "A": "Write an email subject line for {brand} announcing {offer}.",
+    "B": "Brand: {brand} ({domain})\nOffer: {offer}\nKeyword: '{keyword}'\n\nWrite ONE email subject line, max 50 characters, that includes '{keyword}'. Friendly, outdoorsy voice. No ALL CAPS words, no emoji, no exclamation marks, no hype: do not use the words best, amazing, free or guarantee. Return only the subject line."
+  },
+  "cases": [
+    {
+      "id": "boot-sale",
+      "vars": {
+        "offer": "a 20% off sale on hiking boots",
+        "brand": "Northtrail Outdoor",
+        "domain": "northtrail.example.com",
+        "keyword": "hiking boots"
+      }
+    },
+    {
+      "id": "new-tent",
+      "vars": {
+        "offer": "the new lightweight 2-person tent",
+        "brand": "Northtrail Outdoor",
+        "domain": "northtrail.example.com",
+        "keyword": "2-person tent"
+      }
+    },
+    {
+      "id": "pole-bundle",
+      "vars": {
+        "offer": "a weekend-only bundle on trekking poles",
+        "brand": "Northtrail Outdoor",
+        "domain": "northtrail.example.com",
+        "keyword": "trekking poles"
+      }
+    },
+    {
+      "id": "rain-jacket",
+      "vars": {
+        "offer": "a packable rain jacket restock",
+        "brand": "Northtrail Outdoor",
+        "domain": "northtrail.example.com",
+        "keyword": "rain jacket"
+      }
+    },
+    {
+      "id": "sleeping-bag",
+      "vars": {
+        "offer": "a cozy three-season sleeping bag",
+        "brand": "Northtrail Outdoor",
+        "domain": "northtrail.example.com",
+        "keyword": "sleeping bag"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "type": "max_chars",
+      "value": 50
+    },
+    {
+      "type": "min_chars",
+      "value": 15
+    },
+    {
+      "type": "max_words",
+      "value": 9
+    },
+    {
+      "type": "must_contain",
+      "value": "{keyword}",
+      "case_sensitive": false
+    },
+    {
+      "type": "banned_words",
+      "value": [
+        "best",
+        "amazing",
+        "free",
+        "guarantee",
+        "last chance",
+        "act now"
+      ]
+    },
+    {
+      "type": "must_not_contain",
+      "value": [
+        "!"
+      ]
+    },
+    {
+      "type": "regex",
+      "pattern": "^(?!.*\\b[A-Z]{4,}\\b)[\\x00-\\x7F]+$",
+      "should_match": true
+    },
+    {
+      "type": "llm_judge",
+      "rubric": "Would this subject line make a customer curious without sounding spammy, in a friendly outdoorsy voice?",
+      "pass_threshold": 4
+    }
+  ]
+}
