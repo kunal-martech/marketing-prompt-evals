@@ -1,5 +1,6 @@
 """Command line interface: promptevals run | validate | list-checks."""
 import argparse
+import json
 import sys
 
 from . import __version__, checks, pricing, report
@@ -27,7 +28,10 @@ def _build_parser():
     r.add_argument("--effort", choices=EFFORTS, help="effort level (overrides suite; default low)")
     r.add_argument("--no-fallback", action="store_true", help="disable server-side refusal fallback")
     r.add_argument("--judge-effort", choices=EFFORTS, help="effort for judge calls (default: suite judge_effort or low)")
-    r.add_argument("--fail-under", type=float, metavar="X", help="exit 1 if best pass rate < X (0-1)")
+    r.add_argument("--fail-under", type=float, metavar="X",
+                   help="exit 1 if the pass rate of ANY prompt is < X (0-1); see --fail-under-prompt")
+    r.add_argument("--fail-under-prompt", metavar="NAME",
+                   help="with --fail-under: gate only on this prompt instead of every prompt")
     r.add_argument("--seed", type=int, default=0, help="seed for the mock model")
     r.add_argument("--yes", action="store_true", help="skip the real-mode confirmation prompt")
     r.add_argument("--price-in", type=float, help="override input price per 1M tokens")
@@ -66,15 +70,18 @@ def _print_summary(results, paths):
     m = results["meta"]
     if m["mock"]:
         print(report.MOCK_BANNER)
+    if m.get("partial"):
+        print(report.partial_banner(m))
     print("Suite: %s | model: %s | judge: %s | samples/case: %d" % (
         m["suite"], m["model"], m["judge_model"], m["samples"]))
-    head = ["Prompt", "Pass", "Rate (95% CI)", "Judge", "p50ms", "Cost", "Err", "Trunc", "Fallback"]
+    head = ["Prompt", "Pass", "Rate (95% CI)", "Judge", "p50ms", "Cost", "Err", "Refused", "Trunc", "Fallback"]
     rows = []
     for pn in m["prompts"]:
         a = results["aggregates"][pn]
         rows.append([pn, "%d/%d" % (a["passed"], a["n"]), report.rate_ci(a),
                      "n/a" if a["judge_mean"] is None else "%.2f" % a["judge_mean"],
-                     report.ms(a["latency_ms"]["p50"]), report.money(a["cost_total"]), str(a["errors"]),
+                     report.ms(a["latency_ms"]["p50"]), report.money(a["cost_total"]),
+                     str(a["errors"] + a["judge_errors"]), str(a["refused"]),
                      str(a["truncated"]), str(a["fallbacks"])])
     widths = [max(len(str(x)) for x in col) for col in zip(head, *rows)]
     fmt = "  ".join("{:<%d}" % w for w in widths)
@@ -86,6 +93,8 @@ def _print_summary(results, paths):
         print("%s vs %s: delta %+.0f pts; %s" % (cmp_["a"], cmp_["b"], cmp_["delta_pass_rate"] * 100,
                                                report._verdict_text(cmp_)))
         print("Note: " + cmp_["note"])
+    if m.get("comparison_note"):
+        print(m["comparison_note"])
     print("Costs are %s." % m["cost_label"])
     if m.get("judge_note"):
         print("Note: " + m["judge_note"])
@@ -102,6 +111,14 @@ def cmd_run(args):
     if args.fail_under is not None and not 0.0 <= args.fail_under <= 1.0:
         print("error: --fail-under must be between 0 and 1 (e.g. 0.8)", file=sys.stderr)
         return 2
+    if args.fail_under_prompt is not None:
+        if args.fail_under is None:
+            print("error: --fail-under-prompt needs --fail-under", file=sys.stderr)
+            return 2
+        if args.fail_under_prompt not in suite.prompts:
+            print("error: --fail-under-prompt %r not in suite (have: %s)" % (
+                args.fail_under_prompt, ", ".join(suite.prompts)), file=sys.stderr)
+            return 2
     formats = [f.strip() for f in args.format.split(",") if f.strip()]
     bad = [f for f in formats if f not in ("md", "json", "html")]
     if bad or not formats:
@@ -113,6 +130,10 @@ def cmd_run(args):
                   file=sys.stderr)
             return 2
         names = [args.prompt]
+        if args.fail_under_prompt is not None and args.fail_under_prompt != args.prompt:
+            print("error: --fail-under-prompt %r is not among the prompts being run (%s)" % (
+                args.fail_under_prompt, args.prompt), file=sys.stderr)
+            return 2
     else:
         names = list(suite.prompts)
     samples = args.samples if args.samples is not None else suite.samples
@@ -144,31 +165,64 @@ def cmd_run(args):
                 return 2
             if input("Proceed? [y/N] ").strip().lower() not in ("y", "yes"):
                 print("aborted.")
-                return 1
+                return 2
 
+    stamp = report.make_stamp().strftime("%Y%m%dT%H%M%SZ")
+    slug = report.slugify(suite.name)
+    try:
+        jsonl, jsonl_path, base = report.open_exclusive(args.out, slug, stamp, "jsonl")
+    except OSError as e:
+        print("error: cannot write to %s: %s" % (args.out, e), file=sys.stderr)
+        return 2
+
+    def on_sample(rec):
+        jsonl.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        jsonl.flush()
+
+    partial_exc = None
     try:
         results = run_suite(suite, client, judge_client, prompt_names=names, samples=samples,
                             effort=effort, max_tokens=suite.max_tokens, model_name=model,
                             judge_model_name=judge_model, mock=args.mock,
                             price_in=args.price_in, price_out=args.price_out,
-                            judge_max_tokens=suite.judge_max_tokens, judge_effort=judge_effort)
+                            judge_max_tokens=suite.judge_max_tokens, judge_effort=judge_effort,
+                            on_sample=on_sample)
     except SDKMissing as e:
         print(str(e), file=sys.stderr)
         return 2
-    except AuthAbort as e:
-        print("error: %s (run aborted after the first authentication error)" % e, file=sys.stderr)
-        return 3
-    paths = report.write_reports(results, args.out, formats)
+    except (AuthAbort, KeyboardInterrupt) as e:
+        partial_exc = e
+        results = getattr(e, "partial_results", None)
+        if isinstance(e, AuthAbort):
+            print("error: %s (run aborted after the first authentication error)" % e, file=sys.stderr)
+        else:
+            print("interrupted: writing a partial report.", file=sys.stderr)
+        if results is None or not results["samples"]:
+            return 3
+    finally:
+        jsonl.close()
+    paths = report.write_reports(results, args.out, formats, base=base)
+    paths["jsonl"] = jsonl_path
     _print_summary(results, paths)
-    total = sum(a["n"] for a in results["aggregates"].values())
-    if total and sum(a["errors"] for a in results["aggregates"].values()) == total:
+    if partial_exc is not None:
+        print("error: run incomplete; partial report written.", file=sys.stderr)
+        return 3
+    aggs = results["aggregates"]
+    total = sum(a["n"] for a in aggs.values())
+    if total and sum(a["errors"] for a in aggs.values()) == total:
         print("error: every sample errored (see report).", file=sys.stderr)
         return 3
+    judge_calls = sum(a["judge_calls"] for a in aggs.values())
+    if judge_calls and sum(a["judge_errors"] for a in aggs.values()) == judge_calls:
+        print("error: every judge call failed (see report).", file=sys.stderr)
+        return 3
     if args.fail_under is not None:
-        best = max(results["aggregates"][n]["pass_rate"] for n in names)
-        if best < args.fail_under:
-            print("FAIL: best pass rate %.0f%% is below --fail-under %.0f%%" % (
-                best * 100, args.fail_under * 100), file=sys.stderr)
+        gated = [args.fail_under_prompt] if args.fail_under_prompt else names
+        failing = [n for n in gated if aggs[n]["pass_rate"] < args.fail_under]
+        if failing:
+            print("FAIL: %s below --fail-under %.0f%%" % (
+                ", ".join("prompt %s at %.0f%%" % (n, aggs[n]["pass_rate"] * 100) for n in failing),
+                args.fail_under * 100), file=sys.stderr)
             return 1
     return 0
 
@@ -196,7 +250,15 @@ def main(argv=None):
     if args.command is None:
         parser.print_help()
         return 2
-    return {"run": cmd_run, "validate": cmd_validate, "list-checks": cmd_list_checks}[args.command](args)
+    handler = {"run": cmd_run, "validate": cmd_validate, "list-checks": cmd_list_checks}[args.command]
+    try:
+        return handler(args)
+    except KeyboardInterrupt:
+        print("interrupted.", file=sys.stderr)
+        return 3
+    except Exception as e:  # last resort: never leave a raw traceback / exit 1 (reserved for --fail-under)
+        print("error: unexpected %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":

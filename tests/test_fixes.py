@@ -61,6 +61,10 @@ class TestJudgeFixes(unittest.TestCase):
     def test_skip_when_empty_or_refused(self):
         for res in (Result(text="", model="m"), Result(text="", model="m", refusal=True, stop_reason="refusal")):
             out = run_with(res, checks_=self.JCHECK)["samples"][0]["checks"]
+            if res.refusal:   # refusals skip every check; only output_ok remains
+                self.assertEqual([c["type"] for c in out], ["output_ok"])
+                self.assertIn("refused", out[0]["detail"])
+                continue
             j = [c for c in out if c["type"] == "llm_judge"][0]
             self.assertFalse(j["passed"])
             self.assertIn("skipped: candidate output", j["detail"])
@@ -112,7 +116,7 @@ class TestJudgeFixes(unittest.TestCase):
 
 class TestNormalizeAndFence(unittest.TestCase):
     def test_exactly_one_layer(self):
-        self.assertEqual(checks.normalize_output('""hi""'), '"hi"')
+        self.assertEqual(checks.normalize_output('""hi""'), '""hi""')  # inner quote: left alone
         self.assertEqual(checks.normalize_output("`code`"), "`code`")
 
     def test_json_schema_strips_fence(self):

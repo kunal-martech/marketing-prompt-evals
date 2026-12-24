@@ -23,20 +23,20 @@ cd marketing-prompt-evals
 python3 -m promptevals run suites/google_ads_headlines.json --mock
 ```
 
-Needs Python 3.10+. Nothing to install. Reports (Markdown, JSON, HTML) are written to `reports/`; use `--out DIR` to change that.
+Needs Python 3.9+. Nothing to install. Reports (Markdown, JSON, HTML, plus a `.jsonl` file with one line per sample) are written to `reports/`; use `--out DIR` to change that.
 
-Real console output from this exact command (see `examples/sample-report/`; the generated filenames and timestamps are omitted here):
+Real console output from this exact command (see `examples/sample-report/`; the `wrote ...` file lines are omitted here):
 
 ```
 MOCK RUN — outputs from a deterministic fake model, not Claude; costs/latency simulated
 Suite: Google Ads headlines - Brightpaw | model: claude-opus-5-5 | judge: claude-opus-5-5 | samples/case: 3
-Prompt  Pass   Rate (95% CI)  Judge  p50ms  Cost     Err  Trunc  Fallback
-A       0/15   0% (0%–20%)    3.27   677    $0.0265  0    0      0
-B       11/15  73% (48%–89%)  4.73   537    $0.0286  0    0      0
-A vs B: delta +73 pts; (mock) winner: B — 95% intervals do not overlap
-Note: With small sample counts, differences may be noise. Pass rates come with 95% Wilson intervals. A version only wins when it has at least 10 samples per version AND the 95% intervals do not overlap; fewer than 10 samples per version, or overlapping intervals, give 'inconclusive'.
+Prompt  Pass   Rate (95% CI)  Judge  p50ms  Cost     Err  Refused  Trunc  Fallback
+A       0/15   0% (0%–20%)    3.27   677    $0.0265  0    0        0      0
+B       11/15  73% (48%–89%)  4.73   537    $0.0286  0    0        0      0
+A vs B: delta +73 pts; (mock) winner: B — 95% intervals do not overlap; 5 cases; per case: A better in 0, B better in 5, same in 0
+Note: With small sample counts, differences may be noise. Pass rates come with 95% Wilson intervals. A version only wins when it has at least 10 samples per version, at least 5 distinct cases AND the 95% intervals do not overlap; otherwise the result is 'inconclusive'. Samples of the same case are not independent, so the interval is optimistic (too narrow).
 Costs are mock estimate (simulated tokens, no API calls made).
-Note: Judge model is the same as the candidate model: self-preference bias is possible. Use --judge-model with a different model for real runs.
+Note: Judge model is the same family as the candidate model: self-preference bias is possible. Use --judge-model with a different model for real runs.
 ```
 
 A saved copy of the full report is in [`examples/sample-report/`](examples/sample-report/) (`google-ads-headlines-mock.md`, `.json`, `.html`). It comes from a fake model, so it demonstrates the report format, not real prompt quality.
@@ -69,10 +69,13 @@ python3 -m promptevals run suites/google_ads_headlines.json
 - Default model is `claude-opus-5-5` at effort `low`. Override with `--model` and `--effort` (`low`, `medium`, `high`, `xhigh`, `max`), or set them in the suite.
 - Server-side refusal fallback is on by default. Use `--no-fallback` to turn it off.
 - `--judge-model MODEL` picks the model for `llm_judge` checks (defaults to the suite's `judge_model`, else the candidate model).
-- `--fail-under 0.8` (a value from 0 to 1) exits with code 1 if the best prompt's pass rate is below 80%, useful as a CI gate.
-- Exit codes: `0` ok, `1` `--fail-under` not met, `2` invalid input (bad suite, flags, missing SDK, no confirmation), `3` API or run errors (authentication failure aborts the run at the first call; also when every sample errored).
+- `--fail-under 0.8` (a value from 0 to 1) exits with code 1 if any prompt's pass rate is below 80%: the gate applies to EVERY prompt. A regressed candidate therefore fails CI even when the baseline is fine, and a weak baseline fails it too. To gate on one prompt only, add `--fail-under-prompt NAME`.
+- Exit codes: `0` ok, `1` `--fail-under` not met, `2` invalid input (bad suite, flags, missing SDK, confirmation declined), `3` API or run errors (authentication failure aborts the run at the first call; every sample errored; every judge call failed; an unexpected internal error; Ctrl-C).
+- Partial results: each finished sample is appended to a `.jsonl` file in the output directory as it completes. On Ctrl-C or an authentication abort the tool writes partial reports (marked PARTIAL) for the samples completed so far, then exits 3. Report files are created exclusively and never overwritten; a `-2`, `-3` suffix is used if a name is taken.
 - A sample also fails if the output was truncated (`stop_reason` `max_tokens`) or is empty; the report shows an `output_ok` entry with the reason. Thinking tokens count toward `max_tokens`, so the default is 4000. The judge has its own `judge_max_tokens` (default 4000) and `judge_effort` (default `low`, or `--judge-effort`).
-- Judge bias: by default the judge is the same model as the candidate, which risks self-preference bias. For real runs pass `--judge-model` with a different model.
+- Judge bias: by default the judge is the same model as the candidate, which risks self-preference bias. The note appears only when the suite has an `llm_judge` check and the judge is the same model family as the candidate (a trailing date suffix such as `-20261105` is ignored). For real runs pass `--judge-model` with a different model.
+- Judge limits: each output gets a single judge sample (no repeated judging, so the score is noisy), and there is no calibration set comparing the judge with human ratings. Treat judge scores as a rough signal and read the reasons.
+- Samples that end with any `stop_reason` other than `end_turn` or `stop_sequence` (for example `pause_turn` or `model_context_window_exceeded`) are incomplete and count as errored samples. Refused samples skip all checks and are counted in the Refused column; the judge is also skipped when the candidate output was truncated.
 - Fallback: when the server-side fallback serves a request, the sample is marked FALLBACK and counted in the summary. Cost uses the serving model's price for the usage reported; declined attempts are not itemized separately, so treat costs as estimates.
 - Other flags: `--samples N`, `--prompt A` (run one version), `--format md,json,html`, `--price-in` / `--price-out` (override prices per 1M tokens).
 
@@ -103,13 +106,13 @@ A suite is a JSON file (YAML works only if you `pip install pyyaml`). Copy one f
 - `prompts`: one or more named versions. Use `{name}` for variables; other braces are left alone.
 - `cases`: each has an `id` and `vars` filled into the prompts. A case can add its own `checks`.
 - `checks`: apply to every case. Check `value`s may use `{var}` placeholders.
-- Model output is trimmed, and surrounding quotes are removed, before checks run. The raw text is kept in the JSON report.
-- Run `validate` to catch mistakes. At least one check is required.
+- Model output is trimmed, and surrounding quotes are removed (only when the text has no other quote of the same kind inside), before checks run. The raw text is kept in the JSON report.
+- Run `validate` to catch mistakes. At least one check is required. Unknown keys (top level, case or check) are reported with a "did you mean" suggestion. Suite files may start with a UTF-8 BOM.
 
 | Check type | What it means |
 |---|---|
-| `max_chars` | Output is at most `value` characters. |
-| `min_chars` | Output is at least `value` characters. |
+| `max_chars` | Output is at most `value` characters, counted in Unicode code points after NFC normalisation (not grapheme clusters: an emoji with modifiers counts as several). |
+| `min_chars` | Output is at least `value` characters (same counting). |
 | `max_words` | Output has at most `value` words (split on spaces). |
 | `min_words` | Output has at least `value` words. |
 | `must_contain` | Output includes the text (or all texts in a list). Not case sensitive unless `case_sensitive: true`. |
@@ -117,27 +120,29 @@ A suite is a JSON file (YAML works only if you `pip install pyyaml`). Copy one f
 | `banned_words` | Output includes none of the words or phrases as whole words. |
 | `regex` | A pattern must match (or must not, with `should_match: false`). Field: `pattern`. |
 | `reading_level` | Approximate school grade level is at most `max_grade` and/or at least `min_grade`. |
-| `json_schema` | Output is valid JSON matching a simple schema (field: `schema`). |
+| `json_schema` | Output is valid JSON matching a simple schema (field: `schema`). Supported keywords: `type`, `enum`, `minLength`, `maxLength`, `minimum`, `maximum`, `required`, `properties`, `additionalProperties`, `items`, `minItems`, `maxItems` (annotations `title`, `description`, `default`, `examples`, `$schema`, `$comment` are accepted and ignored). Any other keyword (`pattern`, `oneOf`, `anyOf`, `allOf`, `$ref`, `format`, `if`/`then`, ...) is rejected by `validate`. |
 | `llm_judge` | A second model scores the output 1-5 against your `rubric`; passes at `pass_threshold` (default 4). |
 
 ## Reading the report
 
-- **Pass rate**: the share of samples that pass every check. An API error counts as a failure.
+- **Pass rate**: the share of samples that pass every check. An API error counts as a failure. The Err column counts errored samples plus failed judge calls.
 - **95% interval (Wilson)**: the range the true pass rate plausibly lies in. With few samples it is wide: 11 of 15 is 73%, but the interval runs from 48% to 89%. Two prompt versions that differ by a few points on a handful of samples may just be noise.
 - **Per-check and per-case tables**: show which rule or which test case is failing, and for two versions, the difference (B minus A).
 - **Judge score**: 1-5 for `llm_judge` checks, with the judge's reason for each score. The exact judge prompt is printed in the report so you can audit it.
 - **Latency**: p50, p95 and mean response time in milliseconds.
 - **Cost**: always labelled an estimate. Prices come from "Anthropic claude-api skill price table, cached 2026-11-03".
-- **A/B verdict** (two versions):
+- **A/B verdict** (two versions; with three or more prompts the tool prints "comparison shown only for 2 prompts"):
   - `tie`: identical pass counts.
-  - `inconclusive`: pass counts differ but there are fewer than 10 samples per version, or the 95% intervals overlap.
-  - winner: the better version, declared only with 10+ samples per version and non-overlapping intervals.
+  - `inconclusive (too few cases)`: pass counts differ but the suite has fewer than 5 distinct cases.
+  - `inconclusive`: fewer than 10 samples per version, or the 95% intervals overlap.
+  - winner: the better version, declared only with 5+ distinct cases, 10+ samples per version and non-overlapping intervals. The verdict shows the case count and, per case, how many cases each version won.
+  - Caveat: samples of the same case are not independent (same inputs, similar outputs), so the Wilson interval treats them as more information than they are and is optimistic (too narrow). More distinct cases help more than more samples per case.
 
 ## Limitations
 
 - The mock model is a deterministic fake that reacts to explicit constraints in the prompt (length limits, keyword, banned words). Its A/B results demonstrate the pipeline, not real prompt quality. Every mock report is bannered as such.
 - Reading level is an approximate Flesch-Kincaid grade (vowel-group syllable counting). Use it as a rough guide.
-- LLM judges can be wrong. Spot-check the reasons in the report.
+- LLM judges can be wrong: one judge sample per output, no calibration set. Spot-check the reasons in the report.
 - Real mode is not exercised by this repo's tests beyond a fake client. Run a small suite first and review the output yourself.
 
 ## Why Python
@@ -152,6 +157,8 @@ A suite is a JSON file (YAML works only if you `pip install pyyaml`). Copy one f
 ```
 python3 -m unittest discover -s tests -v
 ```
+
+131 tests, standard library only; they pass on Python 3.9 and 3.14.
 
 ## More
 

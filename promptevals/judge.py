@@ -1,6 +1,7 @@
 """LLM-as-judge. The judge prompt template is shown verbatim in reports."""
 import json
 import re
+import unicodedata
 
 from .templating import render
 
@@ -46,9 +47,9 @@ def within_limits(output, check_specs):
         t, v = spec.get("type"), spec.get("value")
         if not isinstance(v, int):
             continue
-        if t == "max_chars" and len(output) > v:
+        if t == "max_chars" and len(unicodedata.normalize("NFC", output)) > v:
             return False
-        if t == "min_chars" and len(output) < v:
+        if t == "min_chars" and len(unicodedata.normalize("NFC", output)) < v:
             return False
         if t == "max_words" and len(output.split()) > v:
             return False

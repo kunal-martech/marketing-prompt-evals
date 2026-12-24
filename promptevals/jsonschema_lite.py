@@ -3,8 +3,67 @@
 Supported keywords: type (string/number/integer/boolean/null/object/array or a
 list of those), enum, minLength, maxLength, minimum, maximum, required,
 properties, additionalProperties (false or a schema), items, minItems,
-maxItems. Other keywords are ignored.
+maxItems. Annotation keywords (title, description, default, examples,
+$schema, $comment) are accepted and ignored. Any other keyword (pattern,
+oneOf, anyOf, allOf, $ref, format, if/then, ...) is rejected by
+validate_schema() rather than silently skipped.
 """
+TYPE_NAMES = ("string", "number", "integer", "boolean", "null", "object", "array")
+SUPPORTED_KEYWORDS = ("type", "enum", "minLength", "maxLength", "minimum", "maximum", "required",
+                      "properties", "additionalProperties", "items", "minItems", "maxItems")
+ANNOTATION_KEYWORDS = ("title", "description", "default", "examples", "$schema", "$comment")
+
+
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def validate_schema(schema, path="$"):
+    """Return a list of problems with the schema itself (empty = usable by validate())."""
+    if not isinstance(schema, dict):
+        return ["%s: schema must be an object" % path]
+    errs = []
+    for key in schema:
+        if key not in SUPPORTED_KEYWORDS and key not in ANNOTATION_KEYWORDS:
+            errs.append("%s: unsupported keyword '%s' (supported: %s)" % (
+                path, key, ", ".join(SUPPORTED_KEYWORDS)))
+    if "type" in schema:
+        t = schema["type"]
+        names = t if isinstance(t, list) else [t]
+        if not names or not all(isinstance(n, str) and n in TYPE_NAMES for n in names):
+            errs.append("%s: 'type' must be one of %s (or a non-empty list of them)" % (
+                path, ", ".join(TYPE_NAMES)))
+    if "enum" in schema and (not isinstance(schema["enum"], list) or not schema["enum"]):
+        errs.append("%s: 'enum' must be a non-empty list" % path)
+    for k in ("minLength", "maxLength", "minItems", "maxItems"):
+        if k in schema and (not _is_int(schema[k]) or schema[k] < 0):
+            errs.append("%s: '%s' must be a non-negative integer" % (path, k))
+    for k in ("minimum", "maximum"):
+        if k in schema and (isinstance(schema[k], bool) or not isinstance(schema[k], (int, float))):
+            errs.append("%s: '%s' must be a number" % (path, k))
+    if "required" in schema:
+        r = schema["required"]
+        if not isinstance(r, list) or not all(isinstance(x, str) for x in r):
+            errs.append("%s: 'required' must be a list of strings" % path)
+    if "properties" in schema:
+        props = schema["properties"]
+        if not isinstance(props, dict):
+            errs.append("%s: 'properties' must be an object" % path)
+        else:
+            for name, sub in props.items():
+                errs.extend(validate_schema(sub, "%s.%s" % (path, name)))
+    if "additionalProperties" in schema:
+        ap = schema["additionalProperties"]
+        if isinstance(ap, dict):
+            errs.extend(validate_schema(ap, path + ".additionalProperties"))
+        elif not isinstance(ap, bool):
+            errs.append("%s: 'additionalProperties' must be true, false or a schema object" % path)
+    if "items" in schema:
+        if isinstance(schema["items"], dict):
+            errs.extend(validate_schema(schema["items"], path + "[]"))
+        else:
+            errs.append("%s: 'items' must be a schema object (tuple form is not supported)" % path)
+    return errs
 
 
 def _is_type(value, name):

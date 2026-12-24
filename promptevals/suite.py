@@ -9,6 +9,11 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_MODEL = "claude-opus-5-5"
 
 
+TOP_KEYS = ("name", "description", "model", "judge_model", "effort", "max_tokens", "judge_max_tokens",
+            "judge_effort", "samples", "system", "prompts", "cases", "checks")
+CASE_KEYS = ("id", "vars", "checks")
+
+
 class SuiteError(Exception):
     pass
 
@@ -30,6 +35,11 @@ class Suite:
         self.cases = data["cases"]
         self.checks = data.get("checks", [])
 
+    @property
+    def has_judge(self):
+        specs = list(self.checks) + [c for case in self.cases for c in case.get("checks", [])]
+        return any(isinstance(c, dict) and c.get("type") == "llm_judge" for c in specs)
+
     def case_checks(self, case):
         return list(self.checks) + list(case.get("checks", []))
 
@@ -37,7 +47,7 @@ class Suite:
 def _read(path):
     if not os.path.isfile(path):
         raise SuiteError("suite file not found: %s" % path)
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, "r", encoding="utf-8-sig") as f:  # tolerate a BOM
         raw = f.read()
     if path.lower().endswith((".yaml", ".yml")):
         try:
@@ -59,6 +69,9 @@ def validate_data(data):
     errs = []
     if not isinstance(data, dict):
         return ["suite must be a JSON object"]
+    for key in data:
+        if key not in TOP_KEYS:
+            errs.append("unknown top-level key '%s'%s" % (key, checks.suggest(key, TOP_KEYS)))
     if not isinstance(data.get("name"), str) or not data["name"].strip():
         errs.append("'name' must be a non-empty string")
     for key in ("model", "judge_model", "system", "description"):
@@ -96,6 +109,9 @@ def validate_data(data):
         if not isinstance(case, dict):
             errs.append("%s must be an object" % where)
             continue
+        for key in case:
+            if key not in CASE_KEYS:
+                errs.append("%s: unknown key '%s'%s" % (where, key, checks.suggest(key, CASE_KEYS)))
         cid = case.get("id")
         if not isinstance(cid, str) or not cid:
             errs.append("%s needs a string 'id'" % where)

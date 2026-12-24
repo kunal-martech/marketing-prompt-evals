@@ -91,7 +91,7 @@ class TestCLI(unittest.TestCase):
                 code, out, err = run_cli(["run", os.path.join(helpers.SUITES_DIR, f), "--mock", "--out", d])
                 self.assertEqual(code, 0, err)
                 self.assertIn("MOCK RUN", out)
-                self.assertEqual(len(os.listdir(d)), 3)
+                self.assertEqual(len(os.listdir(d)), 4)  # md, json, html + incremental jsonl
                 jpath = [os.path.join(d, x) for x in os.listdir(d) if x.endswith(".json")][0]
                 with open(jpath) as fh:
                     data = json.load(fh)
@@ -104,12 +104,15 @@ class TestCLI(unittest.TestCase):
             code, out, _ = run_cli(["run", os.path.join(helpers.SUITES_DIR, "meta_descriptions.json"),
                                     "--mock", "--prompt", "B", "--format", "md", "--out", d])
             self.assertEqual(code, 0)
-            self.assertEqual([f.endswith(".md") for f in os.listdir(d)], [True])
+            self.assertEqual(sorted(os.path.splitext(f)[1] for f in os.listdir(d)), [".jsonl", ".md"])
 
     def test_fail_under_exit_code(self):
         path = os.path.join(helpers.SUITES_DIR, "google_ads_headlines.json")
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(run_cli(["run", path, "--mock", "--out", d, "--fail-under", "0.1"])[0], 0)
+            # default gates on EVERY prompt: A scores 0%, so even a low bar fails
+            self.assertEqual(run_cli(["run", path, "--mock", "--out", d, "--fail-under", "0.1"])[0], 1)
+            self.assertEqual(run_cli(["run", path, "--mock", "--out", d, "--fail-under", "0.1",
+                                      "--fail-under-prompt", "B"])[0], 0)
             self.assertEqual(run_cli(["run", path, "--mock", "--out", d, "--fail-under", "0.99"])[0], 1)
             self.assertEqual(run_cli(["run", path, "--mock", "--prompt", "A", "--out", d, "--fail-under", "0.5"])[0], 1)
 

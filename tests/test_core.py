@@ -203,7 +203,8 @@ class TestRunner(unittest.TestCase):
 
     def test_compare_verdicts(self):
         def agg(p, n):
-            return {"n": n, "passed": p, "pass_rate": p / n, "ci95": wilson_interval(p, n), "per_check": {}}
+            return {"n": n, "passed": p, "pass_rate": p / n, "ci95": wilson_interval(p, n), "per_check": {},
+                    "per_case": {"c%d" % i: {"n": n // 6, "passed": 0, "rate": 0.0} for i in range(6)}}
         self.assertEqual(compare({"A": agg(5, 20), "B": agg(5, 20)}, "A", "B")["verdict"], "tie")
         self.assertEqual(compare({"A": agg(1, 30), "B": agg(25, 30)}, "A", "B")["verdict"], "B")
         self.assertEqual(compare({"A": agg(10, 20), "B": agg(12, 20)}, "A", "B")["verdict"], "inconclusive")

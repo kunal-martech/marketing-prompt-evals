@@ -3,8 +3,10 @@
 llm_judge is declared here (for validation and `list-checks`) but executed by
 the runner through judge.py.
 """
+import difflib
 import json
 import re
+import unicodedata
 
 from . import jsonschema_lite
 from .templating import TemplateError, render
@@ -12,8 +14,8 @@ from .templating import TemplateError, render
 _QUOTE_PAIRS = {'"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}
 
 CHECK_TYPES = {
-    "max_chars": "output length in characters <= value",
-    "min_chars": "output length in characters >= value",
+    "max_chars": "output length in characters (Unicode code points, NFC-normalised) <= value",
+    "min_chars": "output length in characters (Unicode code points, NFC-normalised) >= value",
     "max_words": "word count (whitespace split) <= value",
     "min_words": "word count (whitespace split) >= value",
     "must_contain": "output contains value (string or list: all required); {var} placeholders allowed; case_sensitive default false",
@@ -33,8 +35,16 @@ def normalize_output(raw):
     """
     text = raw.strip()
     if len(text) >= 2 and text[0] in _QUOTE_PAIRS and text[-1] == _QUOTE_PAIRS[text[0]]:
-        text = text[1:-1].strip()
+        inner = text[1:-1]
+        # `"a" and "b"` is two quoted phrases, not one wrapped value: leave it alone.
+        if text[0] not in inner and text[-1] not in inner:
+            text = inner.strip()
     return text
+
+
+def char_count(text):
+    """Characters as Unicode code points after NFC normalisation (not grapheme clusters)."""
+    return len(unicodedata.normalize("NFC", text))
 
 
 _FENCE = re.compile(r"^```[A-Za-z0-9_-]*[ \t]*\n(.*?)\n?```$", re.DOTALL)
@@ -73,6 +83,26 @@ def check_label(spec):
     return t
 
 
+_COMMON_KEYS = {"type"}
+ALLOWED_KEYS = {
+    "max_chars": {"value"}, "min_chars": {"value"}, "max_words": {"value"}, "min_words": {"value"},
+    "must_contain": {"value", "case_sensitive"}, "must_not_contain": {"value", "case_sensitive"},
+    "banned_words": {"value"},
+    "regex": {"pattern", "should_match"},
+    "reading_level": {"max_grade", "min_grade"},
+    "json_schema": {"schema"},
+    "llm_judge": {"rubric", "pass_threshold"},
+}
+
+
+def suggest(key, known):
+    """' (did you mean 'x'?)' for a misspelt key, else ' (allowed: ...)'."""
+    close = difflib.get_close_matches(str(key), sorted(known), n=1, cutoff=0.6)
+    if close:
+        return " (did you mean '%s'?)" % close[0]
+    return " (allowed: %s)" % ", ".join(sorted(known))
+
+
 def validate_spec(spec):
     """Return a list of problems with a check spec (empty = ok)."""
     if not isinstance(spec, dict):
@@ -81,6 +111,10 @@ def validate_spec(spec):
     if t not in CHECK_TYPES:
         return ["unknown check type %r (known: %s)" % (t, ", ".join(sorted(CHECK_TYPES)))]
     errs = []
+    allowed = _COMMON_KEYS | ALLOWED_KEYS[t]
+    for k in spec:
+        if k not in allowed:
+            errs.append("unknown key '%s' in %s check%s" % (k, t, suggest(k, allowed)))
     v = spec.get("value")
     if t in ("max_chars", "min_chars", "max_words", "min_words"):
         if isinstance(v, bool) or not isinstance(v, int) or v < 0:
@@ -111,6 +145,8 @@ def validate_spec(spec):
     elif t == "json_schema":
         if not isinstance(spec.get("schema"), dict):
             errs.append("json_schema needs a 'schema' object")
+        else:
+            errs.extend("json_schema: " + p for p in jsonschema_lite.validate_schema(spec["schema"]))
     elif t == "llm_judge":
         if not isinstance(spec.get("rubric"), str) or not spec["rubric"].strip():
             errs.append("llm_judge needs a non-empty 'rubric'")
@@ -148,8 +184,15 @@ def reading_grade(text):
     return grade, len(words)
 
 
+def _safe_label(spec):
+    try:
+        return check_label(spec)
+    except Exception:
+        return str(spec.get("type", "?")) if isinstance(spec, dict) else "?"
+
+
 def _result(spec, passed, detail):
-    return {"type": spec["type"], "label": check_label(spec), "passed": bool(passed), "detail": detail}
+    return {"type": spec["type"], "label": _safe_label(spec), "passed": bool(passed), "detail": detail}
 
 
 def _as_list(v):
@@ -161,14 +204,26 @@ def _values(spec, variables):
 
 
 def run_check(spec, text, variables):
-    """Run one deterministic check on already-normalized text."""
+    """Run one deterministic check on already-normalized text.
+
+    Never raises: a crashing check becomes a failed check with a detail message.
+    """
+    try:
+        return _run_check(spec, text, variables)
+    except Exception as e:
+        t = spec.get("type", "?") if isinstance(spec, dict) else "?"
+        return {"type": t, "label": _safe_label(spec), "passed": False,
+                "detail": "check crashed: %s: %s" % (type(e).__name__, e)}
+
+
+def _run_check(spec, text, variables):
     t = spec["type"]
     try:
         if t == "max_chars":
-            n = len(text)
+            n = char_count(text)
             return _result(spec, n <= spec["value"], "%d chars (max %d)" % (n, spec["value"]))
         if t == "min_chars":
-            n = len(text)
+            n = char_count(text)
             return _result(spec, n >= spec["value"], "%d chars (min %d)" % (n, spec["value"]))
         if t == "max_words":
             n = len(text.split())

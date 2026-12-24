@@ -15,6 +15,7 @@ from typing import Optional
 
 DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+COMPLETE_STOP_REASONS = ("end_turn", "stop_sequence")
 AUTH_MESSAGE = "No valid credentials: run `ant auth login` or set ANTHROPIC_API_KEY"
 
 
@@ -347,4 +348,8 @@ class ClaudeModel:
         elif stop == "max_tokens":
             res.truncated = True
             res.detail = "output truncated at max_tokens" + ("; fallback model served" if res.fallback_used else "")
+        elif stop not in COMPLETE_STOP_REASONS:
+            # e.g. pause_turn, model_context_window_exceeded, tool_use: the answer is not complete
+            res.error = "incomplete response (stop_reason=%s)" % stop
+            res.text = ""
         return res
