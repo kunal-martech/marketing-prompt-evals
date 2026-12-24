@@ -117,7 +117,7 @@ A suite is a JSON file (YAML works only if you `pip install pyyaml`). Copy one f
 | `min_words` | Output has at least `value` words. |
 | `must_contain` | Output includes the text (or all texts in a list). Not case sensitive unless `case_sensitive: true`. |
 | `must_not_contain` | Output includes none of the texts, even inside longer words. |
-| `banned_words` | Output includes none of the words or phrases as whole words. |
+| `banned_words` | Output includes none of the words or phrases. Matching is case-insensitive, on whole words or phrases only ("free" does not match "freedom"), and Unicode-normalised (NFC). A hyphen counts as a word boundary, so "free" does match inside "Grain-Free" and "free-range". To permit specific compounds, list them in `allow`, e.g. `{"type": "banned_words", "value": ["free"], "allow": ["grain-free"]}`. Allowed phrases are removed before checking, so a separate "free shipping" in the same text is still caught. |
 | `regex` | A pattern must match (or must not, with `should_match: false`). Field: `pattern`. |
 | `reading_level` | Approximate school grade level is at most `max_grade` and/or at least `min_grade`. |
 | `json_schema` | Output is valid JSON matching a simple schema (field: `schema`). Supported keywords: `type`, `enum`, `minLength`, `maxLength`, `minimum`, `maximum`, `required`, `properties`, `additionalProperties`, `items`, `minItems`, `maxItems` (annotations `title`, `description`, `default`, `examples`, `$schema`, `$comment` are accepted and ignored). Any other keyword (`pattern`, `oneOf`, `anyOf`, `allOf`, `$ref`, `format`, `if`/`then`, ...) is rejected by `validate`. |
@@ -158,7 +158,7 @@ A suite is a JSON file (YAML works only if you `pip install pyyaml`). Copy one f
 python3 -m unittest discover -s tests -v
 ```
 
-131 tests, standard library only; they pass on Python 3.9 and 3.14.
+138 tests, standard library only; they pass on Python 3.9 and 3.14.
 
 ## More
 

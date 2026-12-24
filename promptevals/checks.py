@@ -87,7 +87,7 @@ _COMMON_KEYS = {"type"}
 ALLOWED_KEYS = {
     "max_chars": {"value"}, "min_chars": {"value"}, "max_words": {"value"}, "min_words": {"value"},
     "must_contain": {"value", "case_sensitive"}, "must_not_contain": {"value", "case_sensitive"},
-    "banned_words": {"value"},
+    "banned_words": {"value", "allow"},
     "regex": {"pattern", "should_match"},
     "reading_level": {"max_grade", "min_grade"},
     "json_schema": {"schema"},
@@ -124,6 +124,10 @@ def validate_spec(spec):
             isinstance(v, list) and v and all(isinstance(x, str) and x for x in v))
         if not ok:
             errs.append("%s needs 'value' as a non-empty string or list of strings" % t)
+        if t == "banned_words" and "allow" in spec:
+            a = spec["allow"]
+            if not (isinstance(a, list) and all(isinstance(x, str) and x for x in a)):
+                errs.append("banned_words 'allow' must be a list of non-empty strings")
     elif t == "regex":
         p = spec.get("pattern")
         if not isinstance(p, str) or not p:
@@ -216,6 +220,12 @@ def run_check(spec, text, variables):
                 "detail": "check crashed: %s: %s" % (type(e).__name__, e)}
 
 
+def _word_re(phrase):
+    """Whole word/phrase pattern: no word character directly before or after.
+    A hyphen is not a word character, so it counts as a boundary."""
+    return r"(?<!\w)" + re.escape(unicodedata.normalize("NFC", phrase)) + r"(?!\w)"
+
+
 def _run_check(spec, text, variables):
     t = spec["type"]
     try:
@@ -244,8 +254,11 @@ def _run_check(spec, text, variables):
                            "none present" if not found else "found: " + ", ".join(repr(m) for m in found))
         if t == "banned_words":
             vals = _values(spec, variables)
-            found = [v for v in vals
-                     if re.search(r"(?<!\w)" + re.escape(v) + r"(?!\w)", text, re.IGNORECASE)]
+            scan = unicodedata.normalize("NFC", text)
+            for a in spec.get("allow", []):
+                # blank out allowed phrases first so only the remaining text is scanned
+                scan = re.sub(_word_re(a), " ", scan, flags=re.IGNORECASE)
+            found = [v for v in vals if re.search(_word_re(v), scan, re.IGNORECASE)]
             return _result(spec, not found,
                            "no banned words" if not found else "banned: " + ", ".join(repr(m) for m in found))
         if t == "regex":

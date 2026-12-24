@@ -52,6 +52,56 @@ class TestChecks(unittest.TestCase):
         self.assertFalse(r(spec, "The best bed")["passed"])
         self.assertFalse(r(spec, "We are #1 today")["passed"])
 
+    def test_banned_words_free_shipping_caught(self):
+        spec = {"type": "banned_words", "value": ["free"]}
+        self.assertFalse(r(spec, "Free shipping on all orders")["passed"])
+        self.assertFalse(r(spec, "FREE shipping")["passed"])
+
+    def test_banned_words_freedom_not_caught(self):
+        spec = {"type": "banned_words", "value": ["free"]}
+        for t in ("Freedom to roam", "carefree days", "freebie"):
+            self.assertTrue(r(spec, t)["passed"], t)
+
+    def test_banned_words_hyphen_is_boundary(self):
+        # Reproduces the real-run failure: "Grain-Free" puppy food tripped the banned word "free".
+        spec = {"type": "banned_words", "value": ["free"]}
+        self.assertFalse(r(spec, "Grain-Free puppy food")["passed"])
+        self.assertFalse(r(spec, "free-range eggs")["passed"])
+
+    def test_banned_words_allowlist(self):
+        spec = {"type": "banned_words", "value": ["free"], "allow": ["grain-free"]}
+        self.assertTrue(r(spec, "Grain-Free puppy food")["passed"])
+        self.assertTrue(r(spec, "GRAIN-FREE puppy food")["passed"])
+        # allowed compound does not excuse a separate banned use
+        self.assertFalse(r(spec, "Grain-Free puppy food, free shipping")["passed"])
+        # allow entry is whole-phrase too
+        self.assertFalse(r(spec, "Non-grain-free-ish free")["passed"])
+
+    def test_banned_words_allow_validation(self):
+        ok = {"type": "banned_words", "value": "free", "allow": ["grain-free"]}
+        self.assertEqual(checks.validate_spec(ok), [])
+        for bad in ("grain-free", [""], [1]):
+            self.assertTrue(checks.validate_spec(
+                {"type": "banned_words", "value": "free", "allow": bad}))
+
+    def test_banned_words_multiword_phrase(self):
+        spec = {"type": "banned_words", "value": ["risk free", "money back"]}
+        self.assertFalse(r(spec, "Try it Risk Free today")["passed"])
+        self.assertFalse(r(spec, "A money back promise")["passed"])
+        self.assertTrue(r(spec, "Risk-averse, free and money")["passed"])
+        self.assertTrue(r(spec, "risk freedom")["passed"])
+
+    def test_banned_words_unicode_and_punctuation(self):
+        spec = {"type": "banned_words", "value": ["Müller", "free", "#1"]}
+        self.assertFalse(r(spec, "by MÜLLER & Sons")["passed"])
+        self.assertFalse(r(spec, "Mu\u0308ller decomposed")["passed"])  # NFC-normalised
+        self.assertTrue(r(spec, "Müllerei")["passed"])
+        self.assertFalse(r(spec, "Totally free!")["passed"])
+        self.assertFalse(r(spec, '"Free," she said')["passed"])
+        self.assertFalse(r(spec, "free\u2014really")["passed"])  # em dash boundary
+        self.assertFalse(r(spec, "We are #1!")["passed"])
+        self.assertTrue(r(spec, "frée café")["passed"])
+
     def test_regex(self):
         spec = {"type": "regex", "pattern": "^[^\\n]+$"}
         self.assertTrue(r(spec, "one line")["passed"])
