@@ -168,3 +168,9 @@ python3 -m unittest discover -s tests -v
 ## License
 
 MIT. See [`LICENSE`](LICENSE).
+
+## Real-model run (25 Dec 2026)
+
+Suite `suites/google_ads_headlines.json`, 5 cases x 2 samples x 2 prompts = 20 candidate calls plus 20 judge calls (40 total), `claude-sonnet-5-5` as candidate and judge (self-preference bias possible). Prompt A: 0/10 passed (0%, 95% CI 0-28%), judge mean 2.60. Prompt B: 4/10 passed (40%, CI 17-69%), judge mean 3.90. A vs B: inconclusive (intervals overlap). Biggest check gaps: max 30 characters, A 3/10 vs B 9/10; brand-voice judge pass, A 0/10 vs B 6/10. 0 errors, 0 refusals, 0 truncations. Cost figures in the report are estimates from CLI token counts, not billed. Files: `examples/real-run-2026-12-25/`.
+
+How it was run: through the Claude Code CLI (`claude -p`, Sonnet, Claude Code's system prompt replaced, tools disabled), using a local stand-in for the `anthropic` package, not the Anthropic API directly. Effort, structured output and server-side settings were not applied. The CLI's organization settings injected a memory-file instruction in a first attempt, so the stand-in appends a note telling the model to ignore it; that attempt was discarded and the run repeated. This is one small run: it shows real behaviour, not a benchmark.
