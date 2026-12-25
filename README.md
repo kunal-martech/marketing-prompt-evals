@@ -174,3 +174,29 @@ MIT. See [`LICENSE`](LICENSE).
 Suite `suites/google_ads_headlines.json`, 5 cases x 2 samples x 2 prompts = 20 candidate calls plus 20 judge calls (40 total), `claude-sonnet-5-5` as candidate and judge (self-preference bias possible). Prompt A: 0/10 passed (0%, 95% CI 0-28%), judge mean 2.60. Prompt B: 4/10 passed (40%, CI 17-69%), judge mean 3.90. A vs B: inconclusive (intervals overlap). Biggest check gaps: max 30 characters, A 3/10 vs B 9/10; brand-voice judge pass, A 0/10 vs B 6/10. 0 errors, 0 refusals, 0 truncations. Cost figures in the report are estimates from CLI token counts, not billed. Files: `examples/real-run-2026-12-25/`.
 
 How it was run: through the Claude Code CLI (`claude -p`, Sonnet, Claude Code's system prompt replaced, tools disabled), using a local stand-in for the `anthropic` package, not the Anthropic API directly. Effort, structured output and server-side settings were not applied. The CLI's organization settings injected a memory-file instruction in a first attempt, so the stand-in appends a note telling the model to ignore it; that attempt was discarded and the run repeated. This is one small run: it shows real behaviour, not a benchmark.
+
+### Larger run, 5 samples per case (25 Dec 2026)
+
+Same suite, model, judge and settings (`claude-sonnet-5-5` as candidate and judge, effort `low`), but 5 cases x 5 samples x 2 prompts = 25 samples per prompt. 100 calls in total: 50 candidate plus 50 judge. 0 errors, 0 refusals, 0 truncations. Run through the same Claude Code CLI stand-in as above. Cost figures are estimates, not billed.
+
+| Prompt | Passed | Pass rate (95% Wilson CI) | Judge mean |
+|---|---|---|---|
+| A | 0/25 | 0% (0-13%) | 2.84 |
+| B | 18/25 | 72% (52-86%) | 4.16 |
+
+Verdict: B beats A. The tool reports B as the winner (intervals do not overlap, B better in 5 of 5 cases, delta +72 points). Samples of the same case are not independent, so the intervals are optimistic. The same model judges its own output.
+
+Per-check pass rates (A vs B, 25 samples each):
+
+| Check | A | B |
+|---|---|---|
+| max 30 characters | 4/25 (16%) | 22/25 (88%) |
+| min 10 characters | 25/25 | 25/25 |
+| contains the keyword | 22/25 (88%) | 25/25 (100%) |
+| no "!" | 25/25 | 25/25 |
+| banned words | 20/25 (80%) | 23/25 (92%) |
+| single line | 25/25 | 25/25 |
+| judge: brand voice | 1/25 (4%) | 21/25 (84%) |
+| max 6 words (leash case only, 5 samples) | 5/5 | 5/5 |
+
+Banned-word failures: 7 (A 5, B 2), all on the puppy-food case and all from "free" matching inside "Grain-Free" (the hyphen counts as a word boundary). These are false positives: "grain-free" is a product attribute, not a free offer. The suite has no `allow` entry for it, so they were left as measured and the pass rates above were not recomputed. B's pass rate by case: dog-bed 5/5, cat-tree 5/5, chew-toys 4/5, puppy-food 3/5, leash 1/5. Files: `examples/real-run-2026-12-25-n5/`. The earlier 2-sample run above is kept unchanged.
