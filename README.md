@@ -143,7 +143,7 @@ A suite is a JSON file (YAML works only if you `pip install pyyaml`). Copy one f
 - The mock model is a deterministic fake that reacts to explicit constraints in the prompt (length limits, keyword, banned words). Its A/B results demonstrate the pipeline, not real prompt quality. Every mock report is bannered as such.
 - Reading level is an approximate Flesch-Kincaid grade (vowel-group syllable counting). Use it as a rough guide.
 - LLM judges can be wrong: one judge sample per output, no calibration set. Spot-check the reasons in the report.
-- Real mode is not exercised by this repo's tests beyond a fake client. Run a small suite first and review the output yourself.
+- The automated tests use a fake client; real mode was checked only by the two small real runs described below. Run a small suite first and review the output yourself.
 
 ## Why Python
 
@@ -169,7 +169,11 @@ python3 -m unittest discover -s tests -v
 
 MIT. See [`LICENSE`](LICENSE).
 
-## Real-model run (25 Dec 2026)
+## Real-model runs (25 Dec 2026)
+
+Two real runs on the same suite: a small first run (2 samples per case, below) and a larger one (5 samples per case, further down). The larger run is the one to trust; the first run's 4/10 result for Prompt B was inconclusive and is kept only for the record.
+
+### First run, 2 samples per case
 
 Suite `suites/google_ads_headlines.json`, 5 cases x 2 samples x 2 prompts = 20 candidate calls plus 20 judge calls (40 total), `claude-sonnet-5-5` as candidate and judge (self-preference bias possible). Prompt A: 0/10 passed (0%, 95% CI 0-28%), judge mean 2.60. Prompt B: 4/10 passed (40%, CI 17-69%), judge mean 3.90. A vs B: inconclusive (intervals overlap). Biggest check gaps: max 30 characters, A 3/10 vs B 9/10; brand-voice judge pass, A 0/10 vs B 6/10. 0 errors, 0 refusals, 0 truncations. Cost figures in the report are estimates from CLI token counts, not billed. Files: `examples/real-run-2026-12-25/`.
 
